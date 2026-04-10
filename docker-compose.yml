@@ -1,0 +1,79 @@
+services:
+  postgres_source:
+    image: postgres:15
+    container_name: postgres_source
+    environment:
+      POSTGRES_USER: ${SOURCE_DB_USER:-source_user}
+      POSTGRES_PASSWORD: ${SOURCE_DB_PASSWORD:-source_pass}
+      POSTGRES_DB: ${SOURCE_DB_NAME:-source_db}
+    ports:
+      - "${SOURCE_DB_PORT:-5432}:5432"
+    volumes:
+      - ./source_db/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - source_data:/var/lib/postgresql/data
+    networks:
+      - delfos_network
+
+  postgres_target:
+    image: postgres:15
+    container_name: postgres_target
+    environment:
+      POSTGRES_USER: ${TARGET_DB_USER:-target_user}
+      POSTGRES_PASSWORD: ${TARGET_DB_PASSWORD:-target_pass}
+      POSTGRES_DB: ${TARGET_DB_NAME:-target_db}
+    ports:
+      - "${TARGET_DB_PORT:-5433}:5432"
+    volumes:
+      - target_data:/var/lib/postgresql/data
+    networks:
+      - delfos_network
+
+  fastapi_source:
+    build: ./api
+    container_name: fastapi_source
+    environment:
+      DATABASE_URL: postgresql://${SOURCE_DB_USER:-source_user}:${SOURCE_DB_PASSWORD:-source_pass}@postgres_source:5432/${SOURCE_DB_NAME:-source_db}
+      SOURCE_DB_USER: ${SOURCE_DB_USER:-source_user}
+      SOURCE_DB_PASSWORD: ${SOURCE_DB_PASSWORD:-source_pass}
+      SOURCE_DB_HOST: postgres_source
+      SOURCE_DB_PORT: 5432
+      SOURCE_DB_NAME: ${SOURCE_DB_NAME:-source_db}
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres_source
+    networks:
+      - delfos_network
+    env_file:
+      - .env
+
+  dagster:
+    build: ./etl
+    container_name: dagster_etl
+    environment:
+      SOURCE_API_URL: ${SOURCE_API_URL:-http://fastapi_source:8000}
+      TARGET_DB_URL: postgresql://${TARGET_DB_USER:-target_user}:${TARGET_DB_PASSWORD:-target_pass}@postgres_target:5432/${TARGET_DB_NAME:-target_db}
+      TARGET_DB_USER: ${TARGET_DB_USER:-target_user}
+      TARGET_DB_PASSWORD: ${TARGET_DB_PASSWORD:-target_pass}
+      TARGET_DB_HOST: postgres_target
+      TARGET_DB_PORT: 5432
+      TARGET_DB_NAME: ${TARGET_DB_NAME:-target_db}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - fastapi_source
+      - postgres_target
+    networks:
+      - delfos_network
+    volumes:
+      - ./etl:/opt/dagster/app
+    env_file:
+      - .env
+
+networks:
+  delfos_network:
+    driver: bridge
+
+volumes:
+  source_data:
+  target_data:
